@@ -1,0 +1,83 @@
+#!/bin/bash
+# Download the i915 source that matches each installed kernel.
+#
+#   i915-oc-fetch              every supported kernel in /usr/lib/modules
+#   i915-oc-fetch <kernelver>  just that kernel
+#
+# pacman runs hooks without network access unless the hook asks for it, so
+# the DKMS build can't download anything itself. 60-i915-oc-fetch.hook runs
+# this script with network first; build.sh then builds offline from the cache.
+#
+# Supported kernels and where their source comes from:
+#   linux-cachyos   7.3.7-2-cachyos  ->  CachyOS/linux     tag cachyos-7.3.7-2
+#   linux (Arch)    7.3.6-arch1-2    ->  archlinux/linux   tag v7.3.6-arch1
+#
+# A kernel whose source can't be fetched simply keeps the stock i915.
+
+set -uo pipefail
+shopt -s nullglob
+
+cache=${I915_OC_CACHE:-/var/cache/i915-oc}
+modroot=${I915_OC_MODROOT:-/usr/lib/modules}
+
+# Print "<git url> <tag>" for a kernel version, or fail if it isn't supported.
+source_for() {
+	local kver=$1
+	if [[ $kver =~ ^([0-9][0-9.]*)-([0-9]+)-cachyos$ ]]; then
+		echo "https://github.com/CachyOS/linux cachyos-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
+	elif [[ $kver =~ ^([0-9][0-9.]*)-arch([0-9]+)-[0-9]+$ ]]; then
+		echo "https://github.com/archlinux/linux v${BASH_REMATCH[1]}-arch${BASH_REMATCH[2]}"
+	else
+		return 1
+	fi
+}
+
+fetch() {
+	local kver=$1 url tag tmp
+	read -r url tag < <(source_for "$kver") || return 0
+	[[ -e $cache/$kver/.complete ]] && return 0
+
+	tmp="$cache/$kver.tmp"
+	rm -rf "$tmp"
+	if git -c advice.detachedHead=false clone -q --depth 1 --filter=blob:none \
+			--no-checkout --branch "$tag" "$url" "$tmp" 2>/dev/null &&
+		git -C "$tmp" sparse-checkout set --no-cone \
+			/drivers/gpu/drm/i915/ /drivers/platform/x86/intel_ips.h &&
+		git -C "$tmp" checkout -q; then
+		touch "$tmp/.complete"
+		rm -rf "${cache:?}/$kver"
+		mv "$tmp" "$cache/$kver"
+		echo "i915-oc: fetched i915 source for $kver ($tag)"
+	else
+		rm -rf "$tmp"
+		echo "i915-oc: could not fetch $tag from $url; $kver keeps the stock i915" >&2
+		return 1
+	fi
+}
+
+mkdir -p "$cache"
+
+if (($#)); then
+	status=0
+	for kver; do
+		source_for "$kver" >/dev/null || {
+			echo "i915-oc: unsupported kernel $kver" >&2
+			status=1
+			continue
+		}
+		fetch "$kver" || status=1
+	done
+	exit $status
+fi
+
+for build in "$modroot"/*/build; do
+	kver=${build#"$modroot"/}
+	fetch "${kver%/build}"
+done
+
+# Drop sources for kernels that are no longer installed.
+for dir in "$cache"/*/; do
+	dir=${dir%/}
+	[[ -d $modroot/${dir##*/}/build ]] || rm -rf "$dir"
+done
+exit 0

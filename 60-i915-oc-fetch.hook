@@ -1,0 +1,13 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/src/i915-oc-*/dkms.conf
+Target = usr/lib/modules/*/build/include/
+
+[Action]
+Description = Fetching i915 source for i915-oc-dkms...
+Depends = git
+When = PostTransaction
+Exec = /usr/lib/i915-oc/fetch
+NetworkAccess = allowed

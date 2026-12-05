@@ -1,0 +1,4 @@
+post_remove() {
+	# Downloaded i915 sources (about 30 MB per kernel).
+	rm -rf /var/cache/i915-oc
+}

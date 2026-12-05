@@ -1,0 +1,33 @@
+diff --git a/drivers/gpu/drm/i915/gt/intel_rps.c b/drivers/gpu/drm/i915/gt/intel_rps.c
+index 0f9b4f1..494f4dd 100644
+--- a/drivers/gpu/drm/i915/gt/intel_rps.c
++++ b/drivers/gpu/drm/i915/gt/intel_rps.c
+@@ -1157,6 +1157,28 @@ __gen6_rps_get_freq_caps(struct intel_rps *rps, struct intel_rps_freq_caps *caps
+ 		caps->min_freq = (rp_state_cap >> 16) & 0xff;
+ 	}
+ 
++	/*
++	 * i915-oc-dkms: honour the BIOS "Max CPU Graphics Ratio".
++	 *
++	 * On Alder Lake-S and Raptor Lake-S the BIOS writes its graphics ratio
++	 * to RP_STATE_LIMITS[7:0] ("Render p-state limit"), while
++	 * RP_STATE_CAP keeps the factory RP0 that i915 normally uses as its
++	 * ceiling. Use the BIOS value when it is above RP0 and no higher than
++	 * 42, the largest graphics ratio these CPUs accept. Any other value
++	 * (BIOS on Auto, garbage) leaves the stock behaviour alone.
++	 */
++	if (IS_ALDERLAKE_S(i915)) {
++		u32 limit = intel_uncore_read(rps_to_uncore(rps),
++					      GEN6_RP_STATE_LIMITS) & 0xff;
++
++		if (limit > caps->rp0_freq && limit <= 42) {
++			pr_info_once("i915: BIOS GT ratio %u (%u MHz) above fused RP0 %u (%u MHz), using it\n",
++				     limit, limit * 50, caps->rp0_freq,
++				     caps->rp0_freq * 50);
++			caps->rp0_freq = limit;
++		}
++	}
++
+ 	if (IS_GEN9_BC(i915) || GRAPHICS_VER(i915) >= 11) {
+ 		/*
+ 		 * In this case rp_state_cap register reports frequencies in
